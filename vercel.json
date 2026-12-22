@@ -1,0 +1,26 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/api/ml/root",
+      "destination": "https://byimana-ml-backend-1.onrender.com/"
+    },
+    {
+      "source": "/api/ml/health",
+      "destination": "https://byimana-ml-backend-1.onrender.com/health"
+    },
+    {
+      "source": "/api/ml/predict/combination",
+      "destination": "https://byimana-ml-backend-1.onrender.com/predict/combination"
+    },
+    {
+      "source": "/api/ml/predict/success",
+      "destination": "https://byimana-ml-backend-1.onrender.com/predict/success"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

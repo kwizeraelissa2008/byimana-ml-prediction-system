@@ -1,0 +1,94 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-emerald-brand: #064E3B;
+  --color-emerald-deep: #04392B;
+  --color-emerald-soft: #0A6B52;
+  --color-gold-accent: #D4AF37;
+  --color-gold-muted: #B8962E;
+  --color-canvas-dark: #080B0A;
+  --color-surface-dark: #101513;
+  --color-surface-dark-elevated: #161D1A;
+  --color-border-dark: #222B27;
+  --color-canvas-light: #F5F7F6;
+  --color-border-light: #E2E7E4;
+  --color-ink-muted: #64748B;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  /* Tabular numbers across financial/academic data views */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Custom refined focus ring */
+  *:focus-visible {
+    outline: 2px solid #064E3B;
+    outline-offset: 2px;
+  }
+
+  .dark *:focus-visible {
+    outline-color: #D4AF37;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+/* Clean print stylesheet for institutional reports */
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+
+  body,
+  main {
+    background: #ffffff !important;
+    color: #080b0a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-card {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    break-inside: avoid;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Byimana Student Success & Pathway Prediction System",
+  "description": "Academic decision-support platform for École des Sciences Byimana (ESB), Rwanda, integrating live ML models for A-Level combination recommendation and national examination success estimation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
