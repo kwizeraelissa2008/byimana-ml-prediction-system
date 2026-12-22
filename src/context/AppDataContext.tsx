@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { SCHOOL_DEFAULTS, type StaffRoleId } from '../config/constants';
+import { ROLE_DEFINITIONS, SCHOOL_DEFAULTS, type StaffRoleId } from '../config/constants';
+import { DEMO_STUDENTS } from '../data/demoStudents';
 import { authFetch } from '../lib/firebase';
 import { useAuth } from './AuthContext';
 import type {
@@ -67,7 +68,7 @@ async function parseErrorMessage(response: Response, fallback: string): Promise<
 }
 
 export function AppDataProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, backendAvailable, user } = useAuth();
   const [students, setStudents] = useState<Student[]>([]);
   const [predictions, setPredictions] = useState<PredictionRecord[]>([]);
   const [staffUsers, setStaffUsers] = useState<StaffUser[]>([]);
@@ -75,6 +76,23 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<SchoolSettings>(DEFAULT_SETTINGS);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+
+  const makeLocalLog = useCallback(
+    (action: string, target: string, details: string, severity: AuditLogEntry['severity'] = 'info') => {
+      const entry: AuditLogEntry = {
+        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toISOString(),
+        actorName: user?.name ?? 'Staff',
+        actorRole: user?.roleId ?? 'director_of_studies',
+        action,
+        target,
+        details,
+        severity,
+      };
+      setAuditLogs((prev) => [entry, ...prev]);
+    },
+    [user],
+  );
 
   const refreshData = useCallback(async () => {
     if (!isAuthenticated) {
@@ -87,15 +105,21 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    if (!backendAvailable) {
+      // Static host (e.g. Vercel): initialize active browser state without blocking the app
+      setStaffUsers(user ? [user] : []);
+      setDataError(null);
+      setIsLoadingData(false);
+      return;
+    }
+
     setIsLoadingData(true);
     setDataError(null);
     try {
       const response = await authFetch('/api/bootstrap');
       const contentType = response.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        setDataError(
-          'The backend API (/api/*) is not running on this host. Publish from AI Studio to enable PostgreSQL storage and authenticated routes.',
-        );
+        setStaffUsers(user ? [user] : []);
         return;
       }
       if (!response.ok) {
@@ -120,7 +144,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoadingData(false);
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, backendAvailable, user]);
 
   useEffect(() => {
     void refreshData();
@@ -128,6 +152,27 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
   const addStudent = useCallback(
     async (student: Omit<Student, 'createdAt' | 'updatedAt' | 'isDemoData'>) => {
+      if (!backendAvailable) {
+        const normalizedId = student.id.trim().toUpperCase();
+        if (students.some((s) => s.id.toUpperCase() === normalizedId)) {
+          return {
+            ok: false,
+            error: `A student with ID "${normalizedId}" already exists. Student IDs must be unique.`,
+          };
+        }
+        const now = new Date().toISOString();
+        const created: Student = {
+          ...student,
+          id: normalizedId,
+          isDemoData: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        setStudents((prev) => [created, ...prev]);
+        makeLocalLog('Registered Student', `${created.fullName} (${created.id})`, `Enrolled in ${created.currentClass}`);
+        return { ok: true };
+      }
+
       try {
         const response = await authFetch('/api/students', {
           method: 'POST',
@@ -150,85 +195,121 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         };
       }
     },
-    [],
+    [backendAvailable, students, makeLocalLog],
   );
 
-  const updateStudent = useCallback(async (studentId: string, patch: Partial<Student>) => {
-    try {
-      const response = await authFetch(`/api/students/${encodeURIComponent(studentId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      });
-      if (!response.ok) {
-        return {
-          ok: false,
-          error: await parseErrorMessage(response, 'Failed to update student record.'),
-        };
+  const updateStudent = useCallback(
+    async (studentId: string, patch: Partial<Student>) => {
+      if (!backendAvailable) {
+        setStudents((prev) =>
+          prev.map((s) =>
+            s.id === studentId ? { ...s, ...patch, id: s.id, updatedAt: new Date().toISOString() } : s,
+          ),
+        );
+        makeLocalLog('Updated Student Record', studentId, 'Updated student profile details.');
+        return { ok: true };
       }
-      const data = (await response.json()) as { student: Student; auditLog: AuditLogEntry };
-      setStudents((prev) => prev.map((s) => (s.id === studentId ? data.student : s)));
-      setAuditLogs((prev) => [data.auditLog, ...prev]);
-      return { ok: true };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : 'Failed to update student record.',
-      };
-    }
-  }, []);
 
-  const deleteStudent = useCallback(async (studentId: string) => {
-    try {
-      const response = await authFetch(`/api/students/${encodeURIComponent(studentId)}`, {
-        method: 'DELETE',
-      });
-      if (!response.ok) {
+      try {
+        const response = await authFetch(`/api/students/${encodeURIComponent(studentId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        });
+        if (!response.ok) {
+          return {
+            ok: false,
+            error: await parseErrorMessage(response, 'Failed to update student record.'),
+          };
+        }
+        const data = (await response.json()) as { student: Student; auditLog: AuditLogEntry };
+        setStudents((prev) => prev.map((s) => (s.id === studentId ? data.student : s)));
+        setAuditLogs((prev) => [data.auditLog, ...prev]);
+        return { ok: true };
+      } catch (error) {
         return {
           ok: false,
-          error: await parseErrorMessage(response, 'Failed to remove student record.'),
+          error: error instanceof Error ? error.message : 'Failed to update student record.',
         };
       }
-      const data = (await response.json()) as { deletedId: string; auditLog: AuditLogEntry };
-      setStudents((prev) => prev.filter((s) => s.id !== data.deletedId));
-      setAuditLogs((prev) => [data.auditLog, ...prev]);
-      return { ok: true };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : 'Failed to remove student record.',
-      };
-    }
-  }, []);
+    },
+    [backendAvailable, makeLocalLog],
+  );
 
-  const savePrediction = useCallback(async (record: PredictionRecord) => {
-    try {
-      const response = await authFetch('/api/predictions', {
-        method: 'POST',
-        body: JSON.stringify(record),
-      });
-      if (!response.ok) {
+  const deleteStudent = useCallback(
+    async (studentId: string) => {
+      if (!backendAvailable) {
+        setStudents((prev) => prev.filter((s) => s.id !== studentId));
+        makeLocalLog('Removed Student Record', studentId, 'Removed from roster.', 'review');
+        return { ok: true };
+      }
+
+      try {
+        const response = await authFetch(`/api/students/${encodeURIComponent(studentId)}`, {
+          method: 'DELETE',
+        });
+        if (!response.ok) {
+          return {
+            ok: false,
+            error: await parseErrorMessage(response, 'Failed to remove student record.'),
+          };
+        }
+        const data = (await response.json()) as { deletedId: string; auditLog: AuditLogEntry };
+        setStudents((prev) => prev.filter((s) => s.id !== data.deletedId));
+        setAuditLogs((prev) => [data.auditLog, ...prev]);
+        return { ok: true };
+      } catch (error) {
         return {
           ok: false,
-          error: await parseErrorMessage(response, 'Failed to save prediction.'),
+          error: error instanceof Error ? error.message : 'Failed to remove student record.',
         };
       }
-      const data = (await response.json()) as {
-        prediction: PredictionRecord;
-        auditLog: AuditLogEntry;
-      };
-      setPredictions((prev) => {
-        if (prev.some((p) => p.id === data.prediction.id)) return prev;
-        return [data.prediction, ...prev];
-      });
-      setAuditLogs((prev) => [data.auditLog, ...prev]);
-      return { ok: true };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : 'Failed to save prediction.',
-      };
-    }
-  }, []);
+    },
+    [backendAvailable, makeLocalLog],
+  );
+
+  const savePrediction = useCallback(
+    async (record: PredictionRecord) => {
+      if (!backendAvailable) {
+        setPredictions((prev) => (prev.some((p) => p.id === record.id) ? prev : [record, ...prev]));
+        makeLocalLog(
+          `Saved ${record.modelType} Prediction`,
+          `${record.studentName} (${record.studentId})`,
+          `Outcome: ${record.outcomeSummary} (${record.mainProbabilityPct.toFixed(1)}%).`,
+          record.riskFlag ? 'review' : 'info',
+        );
+        return { ok: true };
+      }
+
+      try {
+        const response = await authFetch('/api/predictions', {
+          method: 'POST',
+          body: JSON.stringify(record),
+        });
+        if (!response.ok) {
+          return {
+            ok: false,
+            error: await parseErrorMessage(response, 'Failed to save prediction.'),
+          };
+        }
+        const data = (await response.json()) as {
+          prediction: PredictionRecord;
+          auditLog: AuditLogEntry;
+        };
+        setPredictions((prev) => {
+          if (prev.some((p) => p.id === data.prediction.id)) return prev;
+          return [data.prediction, ...prev];
+        });
+        setAuditLogs((prev) => [data.auditLog, ...prev]);
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'Failed to save prediction.',
+        };
+      }
+    },
+    [backendAvailable, makeLocalLog],
+  );
 
   const updatePredictionReview = useCallback(
     async ({
@@ -240,6 +321,24 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       reviewStatus: ReviewStatus;
       reviewNote: string;
     }) => {
+      if (!backendAvailable) {
+        setPredictions((prev) =>
+          prev.map((p) =>
+            p.id === predictionId
+              ? {
+                  ...p,
+                  reviewStatus,
+                  reviewNote,
+                  reviewedBy: user?.name ?? 'Staff',
+                  reviewedAt: new Date().toISOString(),
+                }
+              : p,
+          ),
+        );
+        makeLocalLog('Human Review Updated', predictionId, `Status set to "${reviewStatus}".`, 'review');
+        return { ok: true };
+      }
+
       try {
         const response = await authFetch(
           `/api/predictions/${encodeURIComponent(predictionId)}/review`,
@@ -268,82 +367,128 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         };
       }
     },
-    [],
+    [backendAvailable, user, makeLocalLog],
   );
 
-  const updateStaffRole = useCallback(async (userId: string, roleId: StaffRoleId) => {
-    try {
-      const response = await authFetch(`/api/staff/${encodeURIComponent(userId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ roleId }),
-      });
-      if (!response.ok) {
-        return {
-          ok: false,
-          error: await parseErrorMessage(response, 'Failed to update staff role.'),
-        };
+  const updateStaffRole = useCallback(
+    async (userId: string, roleId: StaffRoleId) => {
+      if (!backendAvailable) {
+        const def = ROLE_DEFINITIONS.find((r) => r.id === roleId);
+        setStaffUsers((prev) =>
+          prev.map((u) =>
+            u.id === userId ? { ...u, roleId, roleLabel: def?.name ?? roleId } : u,
+          ),
+        );
+        return { ok: true };
       }
-      const data = (await response.json()) as { staffUser: StaffUser; auditLog: AuditLogEntry };
-      setStaffUsers((prev) => prev.map((u) => (u.id === userId ? data.staffUser : u)));
-      setAuditLogs((prev) => [data.auditLog, ...prev]);
-      return { ok: true };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : 'Failed to update staff role.',
-      };
-    }
-  }, []);
 
-  const toggleStaffActive = useCallback(async (userId: string, nextActive: boolean) => {
-    try {
-      const response = await authFetch(`/api/staff/${encodeURIComponent(userId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ active: nextActive }),
-      });
-      if (!response.ok) {
+      try {
+        const response = await authFetch(`/api/staff/${encodeURIComponent(userId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ roleId }),
+        });
+        if (!response.ok) {
+          return {
+            ok: false,
+            error: await parseErrorMessage(response, 'Failed to update staff role.'),
+          };
+        }
+        const data = (await response.json()) as { staffUser: StaffUser; auditLog: AuditLogEntry };
+        setStaffUsers((prev) => prev.map((u) => (u.id === userId ? data.staffUser : u)));
+        setAuditLogs((prev) => [data.auditLog, ...prev]);
+        return { ok: true };
+      } catch (error) {
         return {
           ok: false,
-          error: await parseErrorMessage(response, 'Failed to update staff account status.'),
+          error: error instanceof Error ? error.message : 'Failed to update staff role.',
         };
       }
-      const data = (await response.json()) as { staffUser: StaffUser; auditLog: AuditLogEntry };
-      setStaffUsers((prev) => prev.map((u) => (u.id === userId ? data.staffUser : u)));
-      setAuditLogs((prev) => [data.auditLog, ...prev]);
-      return { ok: true };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : 'Failed to update staff account status.',
-      };
-    }
-  }, []);
+    },
+    [backendAvailable],
+  );
 
-  const updateSettings = useCallback(async (patch: Partial<SchoolSettings>) => {
-    try {
-      const response = await authFetch('/api/settings', {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      });
-      if (!response.ok) {
+  const toggleStaffActive = useCallback(
+    async (userId: string, nextActive: boolean) => {
+      if (!backendAvailable) {
+        setStaffUsers((prev) =>
+          prev.map((u) => (u.id === userId ? { ...u, active: nextActive } : u)),
+        );
+        return { ok: true };
+      }
+
+      try {
+        const response = await authFetch(`/api/staff/${encodeURIComponent(userId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ active: nextActive }),
+        });
+        if (!response.ok) {
+          return {
+            ok: false,
+            error: await parseErrorMessage(response, 'Failed to update staff account status.'),
+          };
+        }
+        const data = (await response.json()) as { staffUser: StaffUser; auditLog: AuditLogEntry };
+        setStaffUsers((prev) => prev.map((u) => (u.id === userId ? data.staffUser : u)));
+        setAuditLogs((prev) => [data.auditLog, ...prev]);
+        return { ok: true };
+      } catch (error) {
         return {
           ok: false,
-          error: await parseErrorMessage(response, 'Failed to save school settings.'),
+          error: error instanceof Error ? error.message : 'Failed to update staff account status.',
         };
       }
-      const data = (await response.json()) as { settings: SchoolSettings; auditLog: AuditLogEntry };
-      setSettings(data.settings);
-      setAuditLogs((prev) => [data.auditLog, ...prev]);
-      return { ok: true };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : 'Failed to save school settings.',
-      };
-    }
-  }, []);
+    },
+    [backendAvailable],
+  );
+
+  const updateSettings = useCallback(
+    async (patch: Partial<SchoolSettings>) => {
+      if (!backendAvailable) {
+        setSettings((prev) => ({ ...prev, ...patch }));
+        makeLocalLog('Updated School Settings', settings.shortName, 'Updated settings.');
+        return { ok: true };
+      }
+
+      try {
+        const response = await authFetch('/api/settings', {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        });
+        if (!response.ok) {
+          return {
+            ok: false,
+            error: await parseErrorMessage(response, 'Failed to save school settings.'),
+          };
+        }
+        const data = (await response.json()) as { settings: SchoolSettings; auditLog: AuditLogEntry };
+        setSettings(data.settings);
+        setAuditLogs((prev) => [data.auditLog, ...prev]);
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'Failed to save school settings.',
+        };
+      }
+    },
+    [backendAvailable, settings.shortName, makeLocalLog],
+  );
 
   const seedDemoStudents = useCallback(async () => {
+    if (!backendAvailable) {
+      let inserted = 0;
+      let skipped = 0;
+      setStudents((prev) => {
+        const existingIds = new Set(prev.map((s) => s.id));
+        const toAdd = DEMO_STUDENTS.filter((s) => !existingIds.has(s.id));
+        inserted = toAdd.length;
+        skipped = DEMO_STUDENTS.length - toAdd.length;
+        return [...toAdd, ...prev];
+      });
+      makeLocalLog('Loaded Sample Roster', 'Students', `Added ${DEMO_STUDENTS.length} sample students.`);
+      return { ok: true, inserted, skipped };
+    }
+
     try {
       const response = await authFetch('/api/admin/seed-demo', { method: 'POST' });
       if (!response.ok) {
@@ -367,7 +512,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         error: error instanceof Error ? error.message : 'Failed to load sample students.',
       };
     }
-  }, []);
+  }, [backendAvailable, makeLocalLog]);
 
   return (
     <AppDataContext.Provider

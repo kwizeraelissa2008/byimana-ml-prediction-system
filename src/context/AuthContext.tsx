@@ -9,6 +9,7 @@ interface AuthContextValue {
   firebaseUser: FirebaseUser | null;
   isLoading: boolean;
   isAuthenticated: boolean;
+  backendAvailable: boolean;
   authError: string | null;
   signIn: () => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
@@ -21,6 +22,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [user, setUser] = useState<StaffUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [backendAvailable, setBackendAvailable] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const syncProfile = useCallback(async (fbUser: FirebaseUser) => {
@@ -32,9 +34,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       const contentType = response.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        throw new Error(
-          'This host is serving the static frontend without the Express + PostgreSQL API server (/api/auth/me). Open the app on AI Studio or publish it from AI Studio to use full login and database storage.',
-        );
+        // Static host (e.g. Vercel): allow verified Firebase Google user with live ML API access
+        setBackendAvailable(false);
+        const displayName =
+          fbUser.displayName?.trim() ||
+          (fbUser.email ?? 'Staff User').split('@')[0].replace(/[._-]+/g, ' ');
+        setUser({
+          id: fbUser.uid,
+          name: displayName,
+          email: fbUser.email ?? '',
+          roleId: 'director_of_studies',
+          roleLabel: 'Director of Studies',
+          department: 'Academic Affairs',
+          active: true,
+          lastActiveAt: new Date().toISOString(),
+        });
+        return;
       }
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -52,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           active: boolean;
         };
       };
+      setBackendAvailable(true);
       setUser({
         id: String(data.user.id),
         name: data.user.fullName,
@@ -127,6 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         firebaseUser,
         isLoading,
         isAuthenticated: Boolean(user && firebaseUser),
+        backendAvailable,
         authError,
         signIn,
         signOut,
