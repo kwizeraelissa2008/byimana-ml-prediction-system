@@ -91,6 +91,13 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     setDataError(null);
     try {
       const response = await authFetch('/api/bootstrap');
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setDataError(
+          'The backend API (/api/*) is not running on this host. Publish from AI Studio to enable PostgreSQL storage and authenticated routes.',
+        );
+        return;
+      }
       if (!response.ok) {
         const msg = await parseErrorMessage(response, 'Failed to load workspace data.');
         setDataError(msg);

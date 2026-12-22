@@ -30,6 +30,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const response = await fetch('/api/auth/me', {
         headers: { Authorization: `Bearer ${token}` },
       });
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          'This host is serving the static frontend without the Express + PostgreSQL API server (/api/auth/me). Open the app on AI Studio or publish it from AI Studio to use full login and database storage.',
+        );
+      }
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error || 'Unable to verify staff account.');
